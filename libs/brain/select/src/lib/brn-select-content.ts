@@ -1,4 +1,4 @@
-import { afterNextRender, computed, Directive, ElementRef, inject, signal } from '@angular/core';
+import { afterNextRender, computed, DestroyRef, Directive, ElementRef, inject, signal } from '@angular/core';
 import { injectBrnSelectBase } from './brn-select.token';
 
 // We use 8px and 15ms to create a smooth scrolling effect.
@@ -21,6 +21,8 @@ export class BrnSelectContent {
 
 	private readonly _elementRef = inject(ElementRef<HTMLElement>);
 
+	private readonly _destroyRef = inject(DestroyRef);
+
 	private readonly _scrollUp = signal(false);
 
 	public readonly showScrollUp = this._scrollUp.asReadonly();
@@ -34,11 +36,46 @@ export class BrnSelectContent {
 	constructor() {
 		afterNextRender(() => {
 			this._checkScroll();
+			this._observeResize();
 		});
 	}
 
 	public handleScroll() {
 		this._checkScroll();
+	}
+
+	private _observeResize() {
+		if (typeof ResizeObserver === 'undefined') return;
+
+		const content: HTMLElement = this._elementRef.nativeElement;
+		let frame = 0;
+		let revealed = false;
+
+		// Showing a scroll button can resize the observed elements, so wait for the next frame to avoid
+		// "ResizeObserver loop completed with undelivered notifications".
+		const observer = new ResizeObserver(() => {
+			cancelAnimationFrame(frame);
+			frame = requestAnimationFrame(() => {
+				// The overlay lifts its height limit while it repositions after the first render, which can
+				// reset the scroll position. Reveal the active item again, but only once per opening.
+				if (!revealed) {
+					revealed = true;
+					this._select.keyManager.activeItem?.setActiveStyles();
+				}
+				this._checkScroll();
+			});
+		});
+
+		observer.observe(content);
+
+		// Once the panel has reached its maximum height, new options only resize the list.
+		const list = content.querySelector('[role="listbox"]');
+		if (list) observer.observe(list);
+
+		this._destroyRef.onDestroy(() => {
+			observer.disconnect();
+			cancelAnimationFrame(frame);
+		});
 	}
 
 	private _checkScroll() {
